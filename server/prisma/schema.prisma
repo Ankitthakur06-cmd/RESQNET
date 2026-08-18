@@ -1,0 +1,120 @@
+// RESQNET backend
+//
+// Phase B1: User/auth foundation.
+// Phase B2 (this milestone): SOS + Rescue Operations foundation.
+// Shelters, disasters, medical info, etc. remain out of scope —
+// see server/README.md.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CITIZEN
+  RESCUE_TEAM
+}
+
+model User {
+  id           String  @id @default(uuid())
+  name         String
+  email        String  @unique
+  passwordHash String
+  role         Role    @default(CITIZEN)
+  phone        String?
+
+  // Required for RESCUE_TEAM accounts; nullable for CITIZEN accounts.
+  teamNumber String? @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // A citizen's own SOS submissions.
+  sosRequests SOSRequest[] @relation("CitizenSOSRequests")
+
+  // SOS records this user (a RESCUE_TEAM member) has assigned to themselves.
+  assignedSOSRequests SOSRequest[] @relation("AssignedSOSRequests")
+
+  @@index([role])
+}
+
+/**
+ * User-selected emergency severity — the citizen's own assessment of
+ * THEIR situation. Deliberately never derived from area/disaster
+ * severity; those are separate concepts.
+ */
+enum SOSSeverity {
+  LEVEL_1
+  LEVEL_2
+  LEVEL_3
+  LEVEL_4
+}
+
+/**
+ * Response/operational status of an SOS record.
+ * Declaration order is intentionally preserved because PostgreSQL native
+ * enums sort by declaration order, and the active queue uses severity
+ * ordering separately from this lifecycle.
+ */
+enum SOSStatus {
+  PENDING
+  ASSIGNED
+  EN_ROUTE
+  ON_SCENE
+  RESOLVED
+}
+
+/**
+ * A single SOS/emergency incident.
+ * Coordinates are treated as sensitive operational data — never logged,
+ * never exposed outside authenticated CITIZEN (own record) /
+ * RESCUE_TEAM (operational) contexts.
+ */
+model SOSRequest {
+  id String @id @default(uuid())
+
+  // Nullable so a future milestone can support an anonymous/guest SOS
+  // contract without requiring another schema redesign.
+  citizenId String?
+  citizen   User?   @relation("CitizenSOSRequests", fields: [citizenId], references: [id], onDelete: SetNull)
+
+  severity SOSSeverity
+  status   SOSStatus   @default(PENDING)
+
+  // Emergency category submitted by the SOS form.
+  emergencyType String @default("Other")
+
+  // Existing SOS form fields.
+  peopleCount    Int @default(1)
+  peopleAffected Int @default(1)
+
+  medicalRequirement Boolean @default(false)
+  medicalNotes       String?
+  evacuationRequired Boolean @default(false)
+
+  // Optional at the database/API level — a citizen must not be
+  // blocked from sending an SOS solely because browser geolocation
+  // is unavailable.
+  latitude          Float?
+  longitude         Float?
+  locationAccuracy  Float?
+  locationTimestamp DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  assignedRescueTeamId String?
+  assignedRescueTeam   User?   @relation("AssignedSOSRequests", fields: [assignedRescueTeamId], references: [id], onDelete: SetNull)
+
+  assignedAt DateTime?
+  resolvedAt DateTime?
+
+  @@index([status])
+  @@index([severity])
+  @@index([assignedRescueTeamId])
+  @@index([citizenId])
+}
